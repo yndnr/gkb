@@ -24,17 +24,20 @@ jobs:
             exit 1
           fi
 
-          title_regex='^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([^()\r\n]+\))?!?:[ \t]+\S.*$'
+          title_regex='^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\((?=[^()\r\n]*[^()\s])[^()\r\n]+\))?!?:[ \t]+\S.*$'
           if ! jq -e --arg regex "$title_regex" \
             '(.pull_request.title // "") | test($regex)' \
             "$event_path" >/dev/null; then
-            printf '::error::PR 标题必须符合 Conventional Commits，且冒号后至少有一个非空白描述，例如 docs: 补充贡献流程\n'
+            printf '::error::PR 标题必须符合 Conventional Commits；scope 若存在须含非空白字符，冒号后须有非空白描述\n'
             exit 1
           fi
 
           valid_ref_re='^(Refs|Closes) #[1-9][0-9]*[[:space:]]*$'
-          candidate_re='^([Rr]efs|[Cc]loses)([[:space:]#:]|$)'
-          fence_open_re='^ {0,3}(`{3,}|~{3,})'
+          candidate_re='^([Rr][Ee][Ff][Ss]|[Cc][Ll][Oo][Ss][Ee][Ss])([[:space:]#:]|$)'
+          fence_open_re='^( {0,3})(`{3,}|~{3,})(.*)$'
+          # shellcheck disable=SC2016
+          tick_prefix_re='^([^`]*)(`+)'
+          backtick='`'
           in_html_comment=0
           in_fence=0
           fence_char=''
@@ -49,9 +52,25 @@ jobs:
             exit 1
           }
 
-          process_html_comments() {
+          classify_visible_line() {
+            local line="$1"
+            if [[ "$line" =~ ^[[:blank:]] ]]; then
+              return 0
+            fi
+            if [[ "$line" =~ $valid_ref_re ]]; then
+              valid_ref_count=$((valid_ref_count + 1))
+            elif [[ "$line" =~ $candidate_re ]]; then
+              malformed_ref_count=$((malformed_ref_count + 1))
+            fi
+          }
+
+          process_line() {
             local rest="$1"
             local visible=""
+            local before_comment="" before_tick=""
+            local opening="" after="" tail=""
+            local candidate_before="" candidate="" candidate_after=""
+            local has_comment=0 has_tick=0 found=0 closing_after=""
             local before_valid before_wrong
             local valid_pos=0 wrong_pos=0
             local has_valid=0 has_wrong=0
@@ -76,21 +95,65 @@ jobs:
                 if [[ "$has_valid" -eq 1 ]]; then
                   rest="${rest#*-->}"
                   in_html_comment=0
-                else
-                  rest=""
-                  break
+                  continue
                 fi
-              fi
-
-              if [[ "$rest" != *"<!--"* ]]; then
-                visible+="$rest"
                 rest=""
                 break
               fi
 
-              visible+="${rest%%<!--*}"
-              rest="${rest#*<!--}"
-              in_html_comment=1
+              has_comment=0
+              has_tick=0
+              before_comment=""
+              before_tick=""
+              opening=""
+              after=""
+              if [[ "$rest" == *"<!--"* ]]; then
+                has_comment=1
+                before_comment="${rest%%<!--*}"
+              fi
+              if [[ "$rest" =~ $tick_prefix_re ]]; then
+                has_tick=1
+                before_tick="${BASH_REMATCH[1]}"
+                opening="${BASH_REMATCH[2]}"
+                after="${rest:${#before_tick}+${#opening}}"
+              fi
+
+              if [[ "$has_comment" -eq 1 ]] && { [[ "$has_tick" -eq 0 ]] || [[ ${#before_comment} -lt ${#before_tick} ]]; }; then
+                visible+="$before_comment"
+                rest="${rest#*<!--}"
+                in_html_comment=1
+                continue
+              fi
+
+              if [[ "$has_tick" -eq 1 ]]; then
+                visible+="$before_tick"
+                tail="$after"
+                found=0
+                closing_after=""
+                while [[ "$tail" =~ $tick_prefix_re ]]; do
+                  candidate_before="${BASH_REMATCH[1]}"
+                  candidate="${BASH_REMATCH[2]}"
+                  candidate_after="${tail:${#candidate_before}+${#candidate}}"
+                  if [[ ${#candidate} -eq ${#opening} ]]; then
+                    found=1
+                    closing_after="$candidate_after"
+                    break
+                  fi
+                  tail="$candidate_after"
+                done
+                if [[ "$found" -eq 1 ]]; then
+                  visible+="x"
+                  rest="$closing_after"
+                else
+                  visible+="$opening"
+                  rest="$after"
+                fi
+                continue
+              fi
+
+              visible+="$rest"
+              rest=""
+              break
             done
 
             current_visible="$visible"
@@ -109,27 +172,25 @@ jobs:
                 continue
               fi
               if [[ "$line" =~ $fence_open_re ]]; then
-                fence_char="${BASH_REMATCH[1]:0:1}"
-                fence_len="${#BASH_REMATCH[1]}"
-                fence_close_re="^ {0,3}${fence_char}{${fence_len},}[[:space:]]*$"
-                in_fence=1
-                continue
+                fence_marker="${BASH_REMATCH[2]}"
+                fence_info="${BASH_REMATCH[3]}"
+                if [[ "$fence_marker" == "$backtick"* && "$fence_info" == *"$backtick"* ]]; then
+                  :
+                else
+                  fence_char="${fence_marker:0:1}"
+                  fence_len=${#fence_marker}
+                  fence_close_re="^ {0,3}${fence_char}{${fence_len},}[[:space:]]*$"
+                  in_fence=1
+                  continue
+                fi
               fi
             fi
 
-            process_html_comments "$line"
+            process_line "$line"
+            line="$current_visible"
+            classify_visible_line "$line"
             if [[ "$in_html_comment" -eq 1 ]]; then
               continue
-            fi
-            line="$current_visible"
-
-            if [[ "$line" =~ ^[[:blank:]] ]]; then
-              continue
-            fi
-            if [[ "$line" =~ $valid_ref_re ]]; then
-              valid_ref_count=$((valid_ref_count + 1))
-            elif [[ "$line" =~ $candidate_re ]]; then
-              malformed_ref_count=$((malformed_ref_count + 1))
             fi
           done < <(jq -r '.pull_request.body // ""' "$event_path")
 
@@ -137,10 +198,10 @@ jobs:
             fail 'PR 正文包含未闭合的 HTML 注释'
           fi
           if [[ "$malformed_ref_count" -ne 0 ]]; then
-            fail 'PR 正文包含畸形的独立主引用候选；仅允许 Refs #N 或 Closes #N，N 为正整数'
+            fail 'PR 正文包含畸形的独立主引用候选；合法主引用仅接受规范大小写 Refs #N 或 Closes #N'
           fi
           if [[ "$valid_ref_count" -ne 1 ]]; then
-            fail "PR 正文必须恰好包含一条未缩进、位于 HTML 注释和代码块之外的独立主引用行；当前计数为 $valid_ref_count"
+            fail "PR 正文必须恰好包含一条普通顶格独立主引用行；当前计数为 $valid_ref_count"
           fi
 
           printf 'governance: PR 标题与主引用格式校验通过。\n'
