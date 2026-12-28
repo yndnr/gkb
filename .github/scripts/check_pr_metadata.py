@@ -44,12 +44,13 @@ CANDIDATE_RE = re.compile(
 )
 
 # GitHub 关闭关键词指向 #数字（大小写不敏感）。close/closes/closed、
-# fix/fixes/fixed、resolve/resolves/resolved。
+# fix/fixes/fixed、resolve/resolves/resolved。分隔符允许任意 Unicode 空白
+# （含 NBSP、U+3000 等），用 [^\S\r\n] 表达“除换行外的空白”，不依赖宿主 locale。
 CLOSE_KEYWORD_RE = re.compile(
     r"(?i)(?<![A-Za-z0-9_])"
     r"(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)"
     r"(?![A-Za-z0-9_])"
-    r"[ \t]*:?[ \t]*#[0-9]+"
+    r"[^\S\r\n]*:?[^\S\r\n]*#[0-9]+"
 )
 
 # 围栏开标记：0-3 空格缩进，3 个及以上反引号或波浪号，随后为 info string。
@@ -125,13 +126,25 @@ def _strip_inline(line: str, in_comment: bool) -> tuple[str, bool]:
 
 
 def _fence_close_re(fence_char: str, fence_len: int) -> re.Pattern[str]:
-    return re.compile(r"^ {0,3}" + re.escape(fence_char * fence_len) + r"[ \t\v\f]*$")
+    # GFM：闭合围栏长度须大于等于开启长度，且其后只允许空白。
+    return re.compile(
+        r"^ {0,3}" + re.escape(fence_char) + "{" + str(fence_len) + r",}[ \t\v\f]*$"
+    )
+
+
+def _ensure_valid_unicode(value: str, field: str) -> None:
+    """拒绝包含未配对代理项的字符串，避免损坏输入通过或被静默改写。"""
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise CheckError(f"{field} 包含未配对的代理项（非法 Unicode）：{exc}") from None
 
 
 def check_title(title: str) -> None:
     """校验标题；失败时抛出 CheckError。"""
     if not isinstance(title, str) or title == "":
         raise CheckError("PR 标题缺失或为空")
+    _ensure_valid_unicode(title, "PR 标题")
     if not TITLE_RE.match(title):
         raise CheckError(
             "PR 标题必须符合 Conventional Commits；scope 若存在须含非空白字符，"
@@ -141,6 +154,7 @@ def check_title(title: str) -> None:
 
 def check_body(body: str) -> None:
     """校验正文主引用与关闭关键词；失败时抛出 CheckError。"""
+    _ensure_valid_unicode(body, "PR 正文")
     if len(body) > MAX_BODY_CHARS:
         raise CheckError(
             f"PR 正文超过长度上限 {MAX_BODY_CHARS} 字符（实际 {len(body)}）"
@@ -169,9 +183,6 @@ def check_body(body: str) -> None:
             continue
 
         if not in_comment:
-            # 缩进代码块（4 空格或制表符起）整行跳过，不参与主引用与关闭词检测。
-            if line.startswith("    ") or line.startswith("\t"):
-                continue
             m = FENCE_OPEN_RE.match(line)
             if m:
                 marker = m.group(2)
@@ -184,6 +195,9 @@ def check_body(body: str) -> None:
                     in_fence = True
                     continue
 
+        # 说明：缩进/列表续行也参与关闭关键词扫描（fail-closed）。仅 HTML 注释、
+        # fenced code、成对行内代码中的示例被豁免；缩进代码示例不保证豁免。
+        # 主引用与畸形候选仍要求顶格（正则以行首锚定），缩进行不会计入主引用。
         visible, in_comment = _strip_inline(line, in_comment)
 
         if VALID_REF_RE.match(visible):
@@ -221,11 +235,16 @@ def load_payload(event_path: str | None) -> tuple[str, str]:
         raise CheckError("缺少 GITHUB_EVENT_PATH 环境变量")
     try:
         with open(event_path, "r", encoding="utf-8") as handle:
-            data = json.load(handle)
+            raw = handle.read()
     except FileNotFoundError:
         raise CheckError(f"无法读取事件文件：{event_path}") from None
+    except UnicodeDecodeError as exc:
+        raise CheckError(f"事件文件不是合法 UTF-8：{event_path}（{exc}）") from None
     except OSError as exc:
         raise CheckError(f"无法读取事件文件：{event_path}（{exc}）") from None
+
+    try:
+        data = json.loads(raw)
     except json.JSONDecodeError as exc:
         raise CheckError(f"事件 JSON 解析失败：{exc}") from None
 
@@ -238,12 +257,14 @@ def load_payload(event_path: str | None) -> tuple[str, str]:
     title = pr.get("title")
     if not isinstance(title, str):
         raise CheckError("pull_request.title 缺失或类型错误")
+    _ensure_valid_unicode(title, "pull_request.title")
 
     body = pr.get("body")
     if body is None:
         body = ""
     elif not isinstance(body, str):
         raise CheckError("pull_request.body 类型错误，应为字符串或 null")
+    _ensure_valid_unicode(body, "pull_request.body")
 
     return title, body
 

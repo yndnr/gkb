@@ -14,7 +14,7 @@
 - `main` 要求线性历史、严格状态检查、解决 PR 讨论线程，禁止强推和删除。
 - 必需批准数为 0，不启用 CODEOWNERS 审批，不设置 bypass actors。
 - Actions 默认 `GITHUB_TOKEN` 权限为只读，且不允许批准 PR 审查。
-- `governance` 检查的最终形态只使用 `pull_request_target`，只基于受信任的 base 代码运行，仅检出 `pull_request.base.sha`，绝不执行 PR head 或业务代码。当前处于两阶段迁移的引导阶段：引导 PR 临时同时声明 `pull_request`，用条件检出（target→base、临时 pull_request→head）产生真实检查；合并引导 PR 后必须立即创建清理 PR 删除 `pull_request` 与临时 head 检出。引导窗口内不能声称仓库已永久安全。
+- `governance` 检查的最终形态只使用 `pull_request_target`，只基于受信任的 base 代码运行，仅检出 `pull_request.base.sha`，绝不执行 PR head 或业务代码。当前处于两阶段迁移的引导阶段：引导 PR 临时同时声明 `pull_request`，用条件检出（target→base、临时 pull_request→head）产生真实检查；合并引导 PR 后必须立即创建清理 PR（期间不插入其他合并），删除 `pull_request`、临时 head 检出与“引导阶段”等陈旧描述。清理 PR 修改的 workflow 不会被 target CI 直接验证（CI 检出的 base 是旧副本），因此清理 PR 必须在本地跑全部单测并贴证据。引导窗口内不能声称仓库已永久安全。
 
 ## 维护入口
 
