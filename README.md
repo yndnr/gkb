@@ -18,7 +18,7 @@
 
 ## 贡献摘要
 
-从最新 `main` 创建短分支，在 PR 中说明变更、实际验证证据和待验项。PR 标题使用 Conventional Commits，正文恰好包含一条独立主引用：`Refs #N` 或 `Closes #N`。详细要求见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+从最新 `main` 创建短分支，在 PR 中说明变更、实际验证证据和待验项。PR 标题使用 Conventional Commits，正文恰好包含一条独立主引用：`Refs #N` 或 `Closes #N`。除该主引用外，正文可见文本中不得出现 `Closes`/`Fixes`/`Resolves` 等关闭关键词指向 `#N`。`governance` 检查通过 `pull_request_target` 在受信任的 base 代码上运行，只校验格式、不校验 Issue 是否存在。详细要求见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ## 安全报告
 

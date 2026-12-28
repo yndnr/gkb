@@ -22,6 +22,8 @@ Thumbs.db
 /bin/
 /dist/
 /coverage.out
+__pycache__/
+*.py[cod]
 
 # Key material
 *.pem
