@@ -1,0 +1,26 @@
+# 最终形态 fixture（仅 pull_request_target）。本文件仅供测试比对，不是可执行 workflow。
+# 清理 PR 应直接用此内容替换 .github/workflows/governance.yml。
+name: Governance
+
+on:
+  pull_request_target:
+    types: [opened, edited, reopened, synchronize, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  governance:
+    name: governance
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout trusted base revision
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - name: Run governance unit tests
+        run: python3 -I -m unittest discover -s .github/scripts/tests -v
+      - name: Validate PR metadata
+        run: python3 -I .github/scripts/check_pr_metadata.py
