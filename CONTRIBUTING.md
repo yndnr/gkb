@@ -16,11 +16,15 @@
 
 ## 创建 PR
 
-PR 标题必须符合 Conventional Commits。PR 正文必须恰好包含一条独立主引用行：
+PR 标题必须符合 Conventional Commits，且冒号后至少有一个非空白描述。PR 正文必须恰好包含一条真实主引用行，并满足以下契约：
 
 - 不需要在合并后关闭 Issue 时使用 `Refs #N`。
 - 合并后应关闭 Issue 时使用 `Closes #N`。
-- `N` 必须为正整数；不要把主引用写在列表、句子或 HTML 注释中。
+- `N` 必须为正整数。
+- 主引用必须是顶格、未缩进的独立行，不能写在列表、句子、HTML 注释或代码块中。
+- 任何其他顶格的 `Refs` / `Closes` 独立候选行也必须符合上述格式；例如 `Closes #0`、`Refs #abc` 或 `Refs #2 extra` 会导致检查失败。
+- HTML 注释必须使用 `-->` 正确闭合；未闭合或使用 `--!>` 错误闭合时检查会失败。
+- HTML 注释和 fenced / 缩进代码块中的示例会被忽略，但不能代替唯一真实主引用。
 
 PR 正文还应包含：
 
@@ -28,7 +32,7 @@ PR 正文还应包含：
 - 实际验证证据；
 - 待验项，没有时明确写“无”。
 
-可使用 [PR 模板](.github/PULL_REQUEST_TEMPLATE.md)。`governance` 检查会忽略 HTML 注释中的示例，只统计正文里的真实独立主引用。
+可使用 [PR 模板](.github/PULL_REQUEST_TEMPLATE.md)。`governance` 检查会忽略 HTML 注释和代码块中的示例，只统计顶格、未缩进且位于注释和代码块之外的真实独立主引用。
 
 ## 复核与合并
 
