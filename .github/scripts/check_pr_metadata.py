@@ -45,13 +45,18 @@ CANDIDATE_RE = re.compile(
 
 # GitHub 关闭关键词指向 #数字（大小写不敏感）。close/closes/closed、
 # fix/fixes/fixed、resolve/resolves/resolved。分隔符允许任意 Unicode 空白
-# （含 NBSP、U+3000 等），用 [^\S\r\n] 表达“除换行外的空白”，不依赖宿主 locale。
+# （含 NBSP、U+3000 等）与可选冒号，用单一线性形式 (?:[^\S\r\n]|:)* 表达，
+# 避免相邻星号回溯；调用处另有“无 # 快路径”，不依赖宿主 locale。
 CLOSE_KEYWORD_RE = re.compile(
     r"(?i)(?<![A-Za-z0-9_])"
     r"(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)"
     r"(?![A-Za-z0-9_])"
-    r"[^\S\r\n]*:?[^\S\r\n]*#[0-9]+"
+    r"(?:[^\S\r\n]|:)*#[0-9]+"
 )
+
+# 零宽/方向控制等可疑 Unicode 字符：作为损坏或可疑元数据 fail closed，
+# 防止借助不可见字符隐藏关闭关键词（如 Closes<ZWSP>#2）。
+SUSPICIOUS_UNICODE = "\u200b\u200c\u200d\u2060\ufeff"
 
 # 围栏开标记：0-3 空格缩进，3 个及以上反引号或波浪号，随后为 info string。
 FENCE_OPEN_RE = re.compile(r"^( {0,3})(`{3,}|~{3,})(.*)$")
@@ -133,11 +138,16 @@ def _fence_close_re(fence_char: str, fence_len: int) -> re.Pattern[str]:
 
 
 def _ensure_valid_unicode(value: str, field: str) -> None:
-    """拒绝包含未配对代理项的字符串，避免损坏输入通过或被静默改写。"""
+    """拒绝包含未配对代理项或零宽/可疑字符的字符串。"""
     try:
         value.encode("utf-8")
     except UnicodeEncodeError as exc:
         raise CheckError(f"{field} 包含未配对的代理项（非法 Unicode）：{exc}") from None
+    for ch in SUSPICIOUS_UNICODE:
+        if ch in value:
+            raise CheckError(
+                f"{field} 包含零宽/可疑 Unicode 字符 U+{ord(ch):04X}，按损坏元数据处理"
+            )
 
 
 def check_title(title: str) -> None:
@@ -149,6 +159,11 @@ def check_title(title: str) -> None:
         raise CheckError(
             "PR 标题必须符合 Conventional Commits；scope 若存在须含非空白字符，"
             "冒号后须有非空白描述"
+        )
+    # 标题同样不得夹带指向 #N 的关闭关键词（可能被合并流程解析）。
+    if "#" in title and CLOSE_KEYWORD_RE.search(title):
+        raise CheckError(
+            "PR 标题不得包含指向 #数字 的关闭关键词（close/fix/resolve 各时态）"
         )
 
 
@@ -208,7 +223,8 @@ def check_body(body: str) -> None:
         if CANDIDATE_RE.match(visible):
             malformed_ref_count += 1
 
-        if CLOSE_KEYWORD_RE.search(visible):
+        # 无 # 快路径：任何关闭关键词匹配都必须出现 '#'，避免对长行做无谓正则扫描。
+        if "#" in visible and CLOSE_KEYWORD_RE.search(visible):
             raise CheckError(
                 "PR 正文在普通段落/列表/引用块等可见文本中包含 GitHub 关闭关键词"
                 "（close/fix/resolve 指向 #数字）；唯一主引用之外不允许出现"

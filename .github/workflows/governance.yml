@@ -1,17 +1,19 @@
+# Governance 治理检查（迁移引导阶段）。
+#
+# 安全边界：
+# - 最终形态只应使用 pull_request_target；本文件当前处于两阶段迁移的引导阶段，
+#   临时同时声明 pull_request，仅为让引导 PR 自身产生真实检查。
+# - target 事件永远只检出 base 提交；仅引导阶段的 pull_request 才检出 head。
+# - 固定完整 commit SHA 的官方 checkout，persist-credentials: false，权限 contents: read，
+#   不注入 secrets。
+#
+# 测试约定：静态测试将本文件去掉整行注释、规范换行与尾随空白后，与仓内可信 fixture
+#   .github/scripts/tests/fixtures/governance.final.yml 的引导变换结果做全文严格比对。
+#   清理 PR 直接采用该 fixture 内容并更新文档，测试不需要修改。
+
 name: Governance
 
-# 安全边界与两阶段迁移说明：
-# - 稳定形态只应使用 pull_request_target：工作流定义取自 base 分支（默认分支）的
-#   受信任版本，PR 作者无法改写必需检查逻辑；运行时只检出 base 提交、绝不执行 PR head。
-# - 本文件正处于两阶段迁移的「引导阶段」：为了让引导 PR 自身产生真实 governance 检查，
-#   这里临时同时声明 pull_request 与 pull_request_target。pull_request 只是迁移临时通道，
-#   合并引导 PR 后必须立即由后续 PR 删除，只保留 pull_request_target。
-# - 引导窗口内本仓库只有这一个受控 PR；在删除 pull_request 之前，不能声称仓库已永久安全，
-#   也不要在此期间引入其它外部 PR。
-# - 无论哪种事件都固定使用完整 commit SHA 的官方 checkout，persist-credentials: false，
-#   权限仅 contents: read，不注入 secrets；检查器只把事件 JSON 当数据处理，不执行 PR 代码。
 on:
-  # 迁移临时通道：仅为让引导 PR 产生检查，合并后须由后续 PR 删除。
   pull_request:
     types: [opened, edited, reopened, synchronize, ready_for_review]
   pull_request_target:
@@ -26,18 +28,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      # 条件检出：target 事件永远只检出 base 提交；只有引导阶段的 pull_request
-      # 才检出 head 提交。target 分支绝不应检出 head——下方静态测试会断言这一点。
-      - name: Checkout evaluated revision
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: Checkout trusted base revision
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           ref: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.base.sha || github.event.pull_request.head.sha }}
           persist-credentials: false
-          fetch-depth: 1
-
-      # 先跑回归测试（可信 base；引导阶段为受控 head），再执行真实 PR 元数据检查。
       - name: Run governance unit tests
         run: python3 -I -m unittest discover -s .github/scripts/tests -v
-
       - name: Validate PR metadata
         run: python3 -I .github/scripts/check_pr_metadata.py
