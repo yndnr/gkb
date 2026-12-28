@@ -52,14 +52,14 @@ PR 正文还应包含：
 
 ## 治理检查的运行方式
 
-`governance` 检查定义在 `.github/workflows/governance.yml`，使用 `pull_request_target` 事件（`opened` / `edited` / `reopened` / `synchronize`）：
+`governance` 检查定义在 `.github/workflows/governance.yml`。目标形态只使用 `pull_request_target`：工作流与检查脚本始终取自 base 分支（默认分支）的受信任版本，PR 作者无法改写必需检查逻辑；运行时只检出 `github.event.pull_request.base.sha`，绝不检出或执行 PR head 与业务代码；权限仅 `contents: read`，不注入 secrets。
 
-- 工作流与检查脚本始终取自 base 分支（默认分支）的受信任版本，PR 作者无法改写必需检查逻辑。
-- 检查只检出 `github.event.pull_request.base.sha`（固定到完整 commit SHA 的官方 checkout，`persist-credentials: false`），绝不检出或执行 PR head 与任何业务代码。
-- 权限仅为 `contents: read`，不注入 secrets。
-- 回归测试位于 `.github/scripts/tests/`，先于真实 PR 元数据检查在 CI 中运行。
+当前处于**两阶段迁移的引导阶段**：
 
-由于工作流在 base 分支上生效，首次引入本机制的 PR（bootstrap PR）本身不会触发 `pull_request_target`，其“待验项”应如实记录这一点；合并进入默认分支后，后续 PR 才会真正运行新检查。
+1. **引导 PR（本次）** 临时同时声明 `pull_request` 与 `pull_request_target`，并使用条件检出：`pull_request_target` 走 `base.sha`，只有引导阶段的 `pull_request` 才走 `head.sha`。这样引导 PR 自身也能产生真实的 `governance` 检查，且不会伪造状态或绕过 Ruleset。`pull_request` 是迁移临时通道，**不构成永久安全**。
+2. **清理 PR（合并引导 PR 后立即创建）** 删除 `pull_request` 触发器与临时 head 检出，只保留 `pull_request_target`。由于工作流此时已进入默认分支，后续 PR 会由 base 中的 target workflow 产生真实检查，完成最终验证。
+
+引导窗口内本仓库只有这一个受控 PR；在删除 `pull_request` 之前，不要声称仓库已永久安全，也不要在此期间引入其它外部 PR。回归测试位于 `.github/scripts/tests/`，先于真实 PR 元数据检查在 CI 中运行，并包含静态断言：target 永远检出 base、`pull_request` 仅作为临时迁移通道存在、target 配置不含 head 检出。
 
 ## 复核与合并
 

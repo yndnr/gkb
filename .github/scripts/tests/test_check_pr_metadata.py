@@ -318,26 +318,57 @@ class EndToEndAndLocaleTest(unittest.TestCase):
 
 
 class WorkflowStaticTest(unittest.TestCase):
-    """静态断言 workflow 仍使用 target 事件并只检出 base 提交。"""
+    """静态断言两阶段迁移结构，防止后续误改。
+
+    - ``pull_request_target`` 必须在，且其 checkout 永远走 base 提交；
+    - ``pull_request`` 只作为迁移临时通道存在，并有临时/迁移/引导说明；
+    - 条件 ref 表达式只允许 target→base、pull_request→head 这一种形状；
+    - 不允许出现无条件 checkout head 的写法。
+    """
+
+    CONDITIONAL_REF = (
+        "ref: ${{ github.event_name == 'pull_request_target' "
+        "&& github.event.pull_request.base.sha "
+        "|| github.event.pull_request.head.sha }}"
+    )
 
     @classmethod
     def setUpClass(cls):
         cls.text = WORKFLOW_PATH.read_text(encoding="utf-8")
+        cls.lines = cls.text.splitlines()
 
     def test_uses_pull_request_target(self):
         self.assertIn("pull_request_target:", self.text)
 
-    def test_not_triggered_on_plain_pull_request(self):
-        # 不应存在裸的 `pull_request:` 触发器（避免沿用 PR head 的工作流）。
-        for line in self.text.splitlines():
-            stripped = line.strip()
-            if stripped.startswith("pull_request:"):
-                self.fail("workflow 仍包含 pull_request 触发器")
+    def test_pull_request_is_documented_temporary_channel(self):
+        # pull_request 触发器存在，但没有裸的 `pull_request:` 之外的安全声明时，
+        # 必须由注释说明它是迁移临时通道、合并后删除。
+        self.assertIn("pull_request:", self.text)
+        for token in ("临时", "迁移", "引导"):
+            self.assertIn(token, self.text, f"缺少对 pull_request 临时迁移通道的说明：{token}")
 
-    def test_checkout_pinned_to_base_sha_and_no_credentials(self):
-        self.assertIn("github.event.pull_request.base.sha", self.text)
+    def test_target_always_checks_out_base(self):
+        # 条件表达式：target 分支必须落在 base.sha 上。
+        self.assertIn(
+            "github.event_name == 'pull_request_target' "
+            "&& github.event.pull_request.base.sha",
+            self.text,
+        )
+
+    def test_head_checkout_only_inside_conditional(self):
+        # 条件 ref 必须精确等于 target→base / pull_request→head 的唯一形状。
+        self.assertIn(self.CONDITIONAL_REF, self.text)
+        # head.sha 只允许出现在这一条带事件守卫的 ref 表达式里，且只出现一次。
+        self.assertEqual(self.text.count("github.event.pull_request.head.sha"), 1)
+
+    def test_no_unconditional_head_checkout(self):
+        # 不允许把 head.sha 直接写进 ref（缺少 target 守卫）。
+        self.assertNotIn("ref: ${{ github.event.pull_request.head.sha }}", self.text)
+        # 只允许一个 checkout 步骤，避免绕过条件再检出 head。
+        self.assertEqual(self.text.count("uses: actions/checkout@"), 1)
+
+    def test_checkout_pinned_to_full_sha_and_no_credentials(self):
         self.assertIn("persist-credentials: false", self.text)
-        # checkout 必须固定到完整 40 位提交 SHA，而不是浮动 tag/分支。
         self.assertRegex(
             self.text,
             r"uses:\s*actions/checkout@[0-9a-f]{40}(?:\s|$)",
