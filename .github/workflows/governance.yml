@@ -1,0 +1,49 @@
+name: Governance
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+
+jobs:
+  governance:
+    name: governance
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Validate PR metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          event_path="${GITHUB_EVENT_PATH:?GITHUB_EVENT_PATH is required}"
+          if [[ ! -r "$event_path" ]]; then
+            printf '::error::无法读取 GITHUB_EVENT_PATH：%s\n' "$event_path"
+            exit 1
+          fi
+
+          title_regex='^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([^()\r\n]+\))?!?: .+$'
+          if ! jq -e --arg regex "$title_regex" \
+            '(.pull_request.title // "") | test($regex)' \
+            "$event_path" >/dev/null; then
+            printf '::error::PR 标题必须符合 Conventional Commits，例如 docs: 补充贡献流程\n'
+            exit 1
+          fi
+
+          ref_count="$(jq '
+            (.pull_request.body // "")
+            | gsub("(?s)<!--.*?-->"; "")
+            | split("\n")
+            | map(gsub("^\\s+|\\s+$"; ""))
+            | map(select(test("^(Refs|Closes) #[1-9][0-9]*$")))
+            | length
+          ' "$event_path")"
+
+          if [[ "$ref_count" -ne 1 ]]; then
+            printf '::error::PR 正文必须恰好包含一条独立主引用行 Refs #N 或 Closes #N；当前计数为 %s\n' "$ref_count"
+            exit 1
+          fi
+
+          printf 'governance: PR 标题与主引用格式校验通过。\n'

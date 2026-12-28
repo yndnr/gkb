@@ -1,0 +1,52 @@
+name: 通用任务
+description: 记录本仓库需要实施、排查或验证的工作。
+title: "[Task]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请填写类型、目标、验收条件和验证方式。涉及安全漏洞时，请先阅读 SECURITY.md 并改用私密报告入口。
+  - type: dropdown
+    id: type
+    attributes:
+      label: 类型
+      description: 选择最符合本任务的一项。
+      options:
+        - Task
+        - Bug
+        - Feature
+        - Design
+        - Spike
+    validations:
+      required: true
+  - type: textarea
+    id: goal
+    attributes:
+      label: 目标 / 问题
+      description: 说明要解决什么问题、当前事实和预期结果。
+      placeholder: |
+        当前事实：
+        需要解决的问题：
+        预期结果：
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 验收条件
+      description: 列出可客观验证的条件，避免只写“完成”。
+      placeholder: |
+        - 条件 1
+        - 条件 2
+    validations:
+      required: true
+  - type: textarea
+    id: verification
+    attributes:
+      label: 验证方式
+      description: 说明准备执行的命令、检查或人工验证步骤。
+      placeholder: |
+        - 命令或检查：
+        - 预期结果：
+    validations:
+      required: true
